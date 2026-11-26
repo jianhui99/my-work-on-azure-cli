@@ -1,0 +1,25 @@
+{
+  "period": { "from": "2026-01", "to": "2026-12" },
+  "highlights": [
+    {
+      "pr": "Azure/azure-cli#33296",
+      "impact": "Debug log files, which can contain credentials, are now created readable by their owner only (`0o600`) instead of by every user on the machine (`0o644`)."
+    },
+    {
+      "pr": "Azure/azclips#834",
+      "impact": "Moved virtual network lifecycle management from legacy Azure CLI and Azure PowerShell into the new Network extension, followed by public IPs, subnets, network interfaces and NSGs."
+    },
+    {
+      "pr": "Azure/azure-cli#34447",
+      "impact": "Added the `az network authentication-policy` command group: create, show, update, delete, list, wait and identity management, bindable to Application Gateway routing rules."
+    },
+    {
+      "pr": "Azure/azure-cli#32937",
+      "impact": "Customers can create and update Private Endpoints with IPv4, IPv6 or DualStack connectivity through `--ip-version-type`."
+    },
+    {
+      "pr": "Azure/aaz-dev-tools#572",
+      "impact": "The CLI generator no longer fails when the local aaz repo is out of sync with azure-cli, which had blocked work on unrelated commands. One of seven generator fixes this year."
+    }
+  ]
+}

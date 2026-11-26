@@ -46,7 +46,7 @@ On desktop it shows two facing pages at a time, with a 3D page-turn animation.
 
 * **Left page: the facts**
   * A title block in the style of engineering computation paper: Module, Entry (n of total), Pull request (links to GitHub), Merged, Approved by, and Released in.
-    Released in comes from the azure-cli release milestone (such as "June 2026"); other milestones such as "Backlog" are not shown.
+    Released in comes from the azure-cli release milestone (such as "June 2026"); a release whose date has not come yet shows as Planned for, and other milestones such as "Backlog" are not shown.
   * The pull request title, without the `[Module]` or `{Module}` prefix.
   * Change size: lines added and removed in source code, tests, and test recordings, with the total and the number of files changed.
   * Maintainer approval comments, quoted verbatim when there are any, styled as a reviewer's red-pen mark.
@@ -59,7 +59,19 @@ On desktop it shows two facing pages at a time, with a 3D page-turn animation.
 Pull requests to `Azure/aaz` are mostly generated command models, so they do not get their own entries.
 They share one spread after the last entry: an explanation on the left and the full list, linking to GitHub, on the right.
 
-### 2.5 Interaction
+### 2.5 Year in review (only with `?review=1`)
+
+Opening the page with `?review=1` (for example `https://<username>.github.io/<repository>/?review=1`) adds a spread right after the cover for performance reviews.
+Without the parameter, the book stays exactly as described above.
+The parameter is not private: anyone can add it, so put nothing in `data/review.json` that should not be public.
+
+* **Left page**: pull requests merged per month in the review period, followed by merged pull requests, how many shipped in Azure CLI releases and in how many releases, features, fixes and migrations (judged by the first word of each title), and the maintainers who approved them.
+  A `Copy summary` button copies all of this, with the highlights, as plain text for a review form.
+* **Right page**: hand-picked highlights from `data/review.json`, each with its title, release, a one-sentence impact, and a link to its entry.
+
+Line counts are left out on purpose: generated code and test recordings make them large without saying much.
+
+### 2.6 Interaction
 
 * Turn pages with the `←` / `→` keys, the buttons below the book, or by clicking the left or right half of the book.
 * Every entry has its own URL (such as `#azure-cli-12345`, which includes the repository name so pull request numbers from different repositories never clash).
@@ -165,6 +177,22 @@ Optional. Keyed by `repository#number`, and only needed for pull requests whose 
 }
 ```
 
+### 4.3 `data/review.json` (hand-written, used only with `?review=1`)
+
+```json
+{
+  "period": { "from": "2026-01", "to": "2026-12" },
+  "highlights": [
+    { "pr": "Azure/azure-cli#12345", "impact": "One sentence on what changed for users or the team." }
+  ]
+}
+```
+
+* `period` limits every number on the review spread to pull requests merged in those months; months still to come are not drawn.
+  Without a valid period, the last 12 months are used.
+* `highlights` are shown in the order given.
+  Entries that do not match a merged pull request are skipped with a warning in the browser console.
+
 ---
 
 ## 5. Project layout
@@ -182,7 +210,8 @@ Optional. Keyed by `repository#number`, and only needed for pull requests whose 
 │   └── pages.yml     # sync and deploy to GitHub Pages
 └── data/
     ├── prs.json      # generated, not committed
-    └── notes.json    # hand-written
+    ├── notes.json    # hand-written, optional
+    └── review.json   # hand-written, for ?review=1
 ```
 
 ---
@@ -221,5 +250,7 @@ Preview it through a local server instead.
 - [x] Write `sync_prs.py` to generate `data/prs.json`.
 - [x] Build the flipbook: cover, contents with module filters, overview, entry spreads, keyboard navigation, shareable URLs, and single-page mode.
 - [x] Show each pull request's own description, test results and release on its entry.
+- [x] Add the year-in-review spread behind `?review=1`.
 - [ ] Rewrite unclear descriptions in `data/notes.json` where needed.
+- [ ] Review the drafted highlights in `data/review.json` and set the review period.
 - [ ] Push to GitHub, enable Pages (Source: GitHub Actions), and add the link to my resume and LinkedIn.

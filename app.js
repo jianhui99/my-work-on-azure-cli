@@ -10,8 +10,19 @@ const SINGLE_PAGE_QUERY = '(max-width: 767px), (orientation: portrait)';
 // Pull requests to this repository are mostly generated code, so they share one spread.
 const GROUPED_REPO = 'Azure/aaz';
 // azure-cli release milestones look like "June 2026 (2026-06-02)"; others such as "Backlog" are not releases.
-const RELEASE_MILESTONE = /^([A-Z][a-z]+ \d{4}) \(\d{4}-\d{2}-\d{2}\)$/;
+const RELEASE_MILESTONE = /^([A-Z][a-z]+ \d{4}) \((\d{4}-\d{2}-\d{2})\)$/;
+const TODAY = new Date().toISOString().slice(0, 10);
 const LINE_KINDS = [['code', 'Source code'], ['tests', 'Tests'], ['recordings', 'Test recordings']];
+// ?review=1 adds a year-in-review spread for performance reviews, configured in data/review.json.
+const REVIEW_MODE = new URLSearchParams(location.search).get('review') === '1';
+// Kind of work, judged by the first word of the title after the module and command prefixes.
+const WORK_TYPES = {
+  feat: 'features', add: 'features', adds: 'features', added: 'features', support: 'features', supports: 'features',
+  expose: 'features', allow: 'features', introduce: 'features', enable: 'features',
+  fix: 'fixes', fixes: 'fixes', fixed: 'fixes',
+  migrate: 'migrations', migrates: 'migrations', rebuild: 'migrations', move: 'migrations',
+};
+const MONTH = /^\d{4}-\d{2}$/;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -25,6 +36,14 @@ const prUrl = e => `https://github.com/${esc(e.repo)}/pull/${e.number}`;
 const plural = (n, word, many = `${word}s`) => `${num(n)} ${n === 1 ? word : many}`;
 const num = n => n.toLocaleString('en-US');
 const signed = n => (n > 0 ? '+' : n < 0 ? '-' : '') + num(Math.abs(n));
+
+const countBy = (items, key) => {
+  const counts = new Map();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return counts;
+};
+const workType = title => WORK_TYPES[stripModule(title).replace(/^`[^`]+`:\s*/, '').match(/^\w+/)?.[0].toLowerCase()] ?? 'other';
+const monthOf = iso => iso.slice(0, 7);
 
 const dayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -48,6 +67,13 @@ async function getJSON(url) {
   return response.json();
 }
 
+// A release milestone whose date has not come yet is planned, not shipped.
+function releaseOf(milestone) {
+  const match = RELEASE_MILESTONE.exec(milestone ?? '');
+  return { release: match?.[1], released: Boolean(match) && match[2] <= TODAY };
+}
+const releaseLabel = pr => (pr.released ? 'Released in' : 'Planned for');
+
 function normalize(pr, notes) {
   return {
     ...pr,
@@ -61,18 +87,16 @@ function normalize(pr, notes) {
     approvals: Array.isArray(pr.approvals) ? pr.approvals : [],
     // Rendered and sanitized by GitHub's Markdown API in sync_prs.py.
     descriptionHtml: typeof pr.descriptionHtml === 'string' ? pr.descriptionHtml : '',
-    release: RELEASE_MILESTONE.exec(pr.milestone ?? '')?.[1],
+    ...releaseOf(pr.milestone),
     id: `${repoName(pr.repo)}-${pr.number}`,
     notes: notes[`${pr.repo}#${pr.number}`] ?? {},
   };
 }
 
 function summarize(prs) {
-  const modules = new Map();
-  for (const pr of prs) modules.set(pr.module, (modules.get(pr.module) ?? 0) + 1);
   return {
     count: prs.length,
-    modules: [...modules].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    modules: [...countBy(prs, pr => pr.module)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
     repos: new Set(prs.map(pr => pr.repo)).size,
     first: prs[0]?.mergedAt,
     last: prs.at(-1)?.mergedAt,
@@ -106,11 +130,9 @@ function aboutPage(stats, entries, grouped) {
     ])}`);
 }
 
-// Entries start after the cover, contents and overview spreads.
-const FIRST_ENTRY_SPREAD = 3;
 const leftFolio = spread => 2 * spread - 1;
 
-function contentsPage(entries, grouped, groupSpread) {
+function contentsPage(entries, grouped, spreadOf, groupSpread) {
   if (!entries.length && !grouped.length) {
     return paper(`<h2>Contents</h2>
       <p class="empty">No merged pull requests yet. Run <code>python3 sync_prs.py</code> to fetch them.</p>`);
@@ -121,7 +143,7 @@ function contentsPage(entries, grouped, groupSpread) {
       ${esc(label)}<span>${count}</span></button>`).join('');
   const items = entries.map(e => `
     <li data-module="${esc(e.module)}">
-      <button type="button" class="toc-item" data-goto="${FIRST_ENTRY_SPREAD + e.index - 1}">
+      <button type="button" class="toc-item" data-goto="${spreadOf(e)}">
         <span class="toc-num">${e.index}</span>
         <span>
           <span class="toc-title">${rich(stripModule(e.title))}</span>
@@ -131,7 +153,7 @@ function contentsPage(entries, grouped, groupSpread) {
             <span>${fmtDay(e.mergedAt)}</span>
           </span>
         </span>
-        <span class="toc-folio">${leftFolio(FIRST_ENTRY_SPREAD + e.index - 1)}</span>
+        <span class="toc-folio">${leftFolio(spreadOf(e))}</span>
       </button>
     </li>`).join('');
   const groupItem = grouped.length ? `
@@ -171,7 +193,7 @@ function entryLeftPage(e, total) {
       </dd></div>
       <div><dt>Merged</dt><dd>${fmtDay(e.mergedAt)}</dd></div>
       <div><dt>Approved by</dt><dd>${approvers || '-'}</dd></div>
-      <div><dt>Released in</dt><dd>${esc(e.release ?? '-')}</dd></div>
+      <div><dt>${releaseLabel(e)}</dt><dd>${esc(e.release ?? '-')}</dd></div>
     </dl>
     <h2 tabindex="-1">${rich(stripModule(e.title))}</h2>
     <h3 class="field-label">Change size</h3>
@@ -244,17 +266,139 @@ function modulesPage(prs) {
     ${rows ? `<ul class="bars">${rows}</ul>` : '<p class="empty">No modules yet.</p>'}`);
 }
 
-function build(prs, notes) {
+function reviewPeriod(period) {
+  if (MONTH.test(period?.from) && MONTH.test(period?.to) && period.from <= period.to) return period;
+  console.warn('data/review.json has no valid period ({ "from": "YYYY-MM", "to": "YYYY-MM" }), using the last 12 months:', period);
+  const start = new Date();
+  start.setUTCDate(1);
+  start.setUTCMonth(start.getUTCMonth() - 11);
+  return { from: monthOf(start.toISOString()), to: monthOf(new Date().toISOString()) };
+}
+
+function monthsBetween(from, to) {
+  const months = [];
+  for (const d = new Date(`${from}-01T00:00:00Z`); monthOf(d.toISOString()) <= to; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    months.push(monthOf(d.toISOString()));
+  }
+  return months;
+}
+
+const periodLabel = ({ from, to }) => (from === to
+  ? fmtMonth(`${from}-01`) : `${fmtMonth(`${from}-01`)} to ${fmtMonth(`${to}-01`)}`);
+
+function summarizeReview(all, period) {
+  const prs = all.filter(pr => monthOf(pr.mergedAt) >= period.from && monthOf(pr.mergedAt) <= period.to);
+  const perMonth = countBy(prs, pr => monthOf(pr.mergedAt));
+  // Months still to come in the period would only show as empty bars.
+  const thisMonth = monthOf(new Date().toISOString());
+  const shipped = prs.filter(pr => pr.released);
+  return {
+    period,
+    count: prs.length,
+    repos: new Set(prs.map(pr => pr.repo)).size,
+    months: monthsBetween(period.from, period.to < thisMonth ? period.to : thisMonth).map(m => [m, perMonth.get(m) ?? 0]),
+    shipped: shipped.length,
+    releases: new Set(shipped.map(pr => pr.release)).size,
+    types: countBy(prs, pr => workType(pr.title)),
+    approvers: [...countBy(prs.flatMap(pr => pr.approvals), a => a.author)].sort((a, b) => b[1] - a[1]).map(([name]) => name),
+  };
+}
+
+function reviewPages(summary, highlights) {
+  const max = Math.max(1, ...summary.months.map(([, c]) => c));
+  const bars = summary.months.map(([month, count], i) => {
+    const [year, label] = [month.slice(0, 4), monthFormat.formatToParts(new Date(`${month}-01`)).find(p => p.type === 'month').value];
+    return `
+      <li aria-label="${fmtMonth(`${month}-01`)}: ${plural(count, 'pull request')}">
+        <span class="month-track"><span class="month-count">${count}</span><span class="month-bar" style="height: ${(count / max) * 100}%"></span></span>
+        <span class="month-label">${label}${i === 0 || month.endsWith('-01') ? `<br>${year}` : ''}</span>
+      </li>`;
+  }).join('');
+  const type = name => num(summary.types.get(name) ?? 0);
+  const items = highlights.map(h => `
+    <li>
+      <h3><button type="button" class="link-button" data-goto="${h.spread}">${rich(stripModule(h.pr.title))}</button></h3>
+      <p class="toc-meta">
+        <span>${esc(h.pr.module)}</span>
+        <span>${esc(repoName(h.pr.repo))} #${h.pr.number}</span>
+        ${h.pr.release ? `<span>${releaseLabel(h.pr)} ${esc(h.pr.release)}</span>` : ''}
+      </p>
+      <p>${rich(h.impact)}</p>
+    </li>`).join('');
+  return [
+    paper(`
+      <h2 tabindex="-1">Year in review</h2>
+      <p class="period">${periodLabel(summary.period)}</p>
+      <h3 class="field-label">Merged per month</h3>
+      <ol class="months">${bars}</ol>
+      ${factsList([
+        ['Merged pull requests', num(summary.count)],
+        ['Shipped in Azure CLI releases', num(summary.shipped)],
+        ['Azure CLI releases with my changes', num(summary.releases)],
+        ['Features, by title', type('features')],
+        ['Fixes, by title', type('fixes')],
+        ['Migrations, by title', type('migrations')],
+        ['Approved by', esc(summary.approvers.join(', ')) || '-'],
+      ])}
+      <button type="button" class="copy-summary">Copy summary</button>`),
+    paper(`
+      <h2>Highlights</h2>
+      ${items ? `<ul class="highlights">${items}</ul>` : '<p class="empty">Add highlights to <code>data/review.json</code>.</p>'}`),
+  ];
+}
+
+// Plain text for pasting into a review form.
+function summaryText(summary, highlights) {
+  const type = name => num(summary.types.get(name) ?? 0);
+  return [
+    `Azure CLI contributions, ${periodLabel(summary.period)}`,
+    $('#cover-tpl').content.querySelector('[data-author]').textContent,
+    '',
+    `- ${plural(summary.count, 'pull request')} merged across ${plural(summary.repos, 'repository', 'repositories')} in the Azure organization`,
+    `- ${num(summary.shipped)} shipped in ${plural(summary.releases, 'Azure CLI release')}`,
+    `- By title: ${type('features')} features, ${type('fixes')} fixes, ${type('migrations')} migrations`,
+    `- Approved by maintainers: ${summary.approvers.join(', ') || 'none recorded'}`,
+    `- Merged per month: ${summary.months.map(([m, c]) => `${fmtMonth(`${m}-01`)} ${c}`).join(', ')}`,
+    ...(highlights.length ? ['', 'Highlights', ...highlights.map(h =>
+      `- ${stripModule(h.pr.title)} (https://github.com/${h.pr.repo}/pull/${h.pr.number})\n  ${h.impact}`)] : []),
+    '',
+    `Full logbook: ${location.origin}${location.pathname}`,
+  ].join('\n');
+}
+
+function build(prs, notes, review) {
   const all = prs.map(pr => normalize(pr, notes)).sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
   const grouped = all.filter(pr => pr.repo === GROUPED_REPO);
-  const entries = all.filter(pr => pr.repo !== GROUPED_REPO).map((e, i) => ({ ...e, index: i + 1 }));
+  const entries = all.filter(pr => pr.repo !== GROUPED_REPO);
+  entries.forEach((e, i) => { e.index = i + 1; });
   const stats = summarize(all);
   const groupTitle = $('#group-tpl').content.querySelector('h2').textContent;
-  const groupSpread = FIRST_ENTRY_SPREAD + entries.length;
+  // Entries follow the cover, the review spread when shown, the contents and the overview.
+  const firstEntrySpread = review ? 4 : 3;
+  const spreadOf = e => firstEntrySpread + e.index - 1;
+  const groupSpread = firstEntrySpread + entries.length;
+
+  let reviewSpread = [];
+  let summary = '';
+  if (review) {
+    const byKey = new Map(all.map(pr => [`${pr.repo}#${pr.number}`, pr]));
+    const highlights = (Array.isArray(review.highlights) ? review.highlights : []).flatMap(h => {
+      const pr = byKey.get(h?.pr);
+      if (!pr) {
+        console.warn(`Highlight ${h?.pr} in data/review.json is not among the merged pull requests, skipping it.`);
+        return [];
+      }
+      return [{ pr, impact: String(h.impact ?? ''), spread: pr.repo === GROUPED_REPO ? groupSpread : spreadOf(pr) }];
+    });
+    const reviewSummary = summarizeReview(all, reviewPeriod(review.period));
+    reviewSpread = [{ id: 'review', status: 'Year in review', pages: reviewPages(reviewSummary, highlights) }];
+    summary = summaryText(reviewSummary, highlights);
+  }
 
   const spreads = [
     { id: '', status: 'Cover', pages: [coverPage(stats)] },
-    { id: 'contents', status: 'Contents', pages: [aboutPage(stats, entries, grouped), contentsPage(entries, grouped, groupSpread)] },
+    ...reviewSpread,
+    { id: 'contents', status: 'Contents', pages: [aboutPage(stats, entries, grouped), contentsPage(entries, grouped, spreadOf, groupSpread)] },
     { id: 'overview', status: 'Overview', pages: [modulesPage(all), paper($('#tools-tpl').innerHTML)] },
     ...entries.map(e => ({
       id: e.id,
@@ -283,10 +427,21 @@ function build(prs, notes) {
   pages.at(-1).classList.add('base');
   book.append(pages.at(-1), ...leaves);
 
-  return { spreads, pages, leaves, book };
+  return { spreads, pages, leaves, book, summary };
 }
 
-function start({ spreads, pages, leaves, book }) {
+async function copySummary(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Summary copied';
+  } catch (error) {
+    console.error('Copying the summary failed:', error);
+    button.textContent = 'Copy failed, try again';
+  }
+  setTimeout(() => { button.textContent = 'Copy summary'; }, 2500);
+}
+
+function start({ spreads, pages, leaves, book, summary }) {
   const stage = $('#stage');
   const status = $('#status');
   const prevButton = $('#prev');
@@ -401,6 +556,8 @@ function start({ spreads, pages, leaves, book }) {
     const chip = target.closest('.chips button');
     if (chip) return filterModule(chip.dataset.module);
     if (target.closest('[data-action="next"]')) return next();
+    const copyButton = target.closest('.copy-summary');
+    if (copyButton) return copySummary(copyButton, summary);
     if (target.closest('a, button, summary, input, .toc') || getSelection().toString()) return;
     const { left, width } = stage.getBoundingClientRect();
     if (spread === 0 || event.clientX > left + width / 2) next();
@@ -419,7 +576,7 @@ function start({ spreads, pages, leaves, book }) {
 
   prevButton.addEventListener('click', prev);
   nextButton.addEventListener('click', next);
-  $('#contents').addEventListener('click', () => goTo(1));
+  $('#contents').addEventListener('click', () => goTo(spreads.findIndex(s => s.id === 'contents')));
   singlePage.addEventListener('change', render);
   window.addEventListener('resize', render);
   window.addEventListener('hashchange', () => goTo(spreadFor(location.hash)));
@@ -445,15 +602,19 @@ function showError(error) {
 
 async function main() {
   try {
-    const [prs, notes] = await Promise.all([
+    const [prs, notes, review] = await Promise.all([
       getJSON('data/prs.json'),
       getJSON('data/notes.json').catch(error => {
         console.warn('data/notes.json not loaded, showing entries without notes:', error);
         return {};
       }),
+      REVIEW_MODE && getJSON('data/review.json').catch(error => {
+        console.warn('data/review.json not loaded, showing the review without highlights:', error);
+        return {};
+      }),
     ]);
     if (!Array.isArray(prs)) throw new Error('data/prs.json must contain an array of pull requests');
-    start(build(prs, notes));
+    start(build(prs, notes, review || null));
   } catch (error) {
     showError(error);
   }

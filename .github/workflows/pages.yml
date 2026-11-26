@@ -39,5 +39,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: .
+      # A freshly uploaded artifact can take a moment to appear in the API deploy-pages queries.
+      - run: sleep 5
       - id: deployment
         uses: actions/deploy-pages@v5
