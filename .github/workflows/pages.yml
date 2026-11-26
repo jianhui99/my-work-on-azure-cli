@@ -19,6 +19,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Keep __pycache__ out of the published site.
+      PYTHONDONTWRITEBYTECODE: "1"
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
