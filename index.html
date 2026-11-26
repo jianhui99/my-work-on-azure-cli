@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Engineering Logbook: My Work on Azure CLI</title>
+  <meta name="description" content="Merged pull requests to Azure CLI by huiii99, Microsoft vendor via Centific.">
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="desk">
+    <div class="stage" id="stage">
+      <div class="book no-anim" id="book"></div>
+    </div>
+    <nav class="controls" aria-label="Page navigation">
+      <button type="button" id="contents">Contents</button>
+      <button type="button" class="icon" id="prev" aria-label="Previous page" title="Previous page (Left arrow)">&lsaquo;</button>
+      <p id="status" aria-live="polite"></p>
+      <button type="button" class="icon" id="next" aria-label="Next page" title="Next page (Right arrow)">&rsaquo;</button>
+    </nav>
+  </main>
+
+  <template id="cover-tpl">
+    <div class="label">
+      <h1 class="label-title">Engineering Logbook</h1>
+      <dl class="label-fields">
+        <div><dt>Subject</dt><dd>Azure CLI</dd></div>
+        <div><dt>Kept by</dt><dd>huiii99, Microsoft vendor via Centific</dd></div>
+        <div><dt>Entries</dt><dd data-fill="entries"></dd></div>
+        <div><dt>Period</dt><dd data-fill="period"></dd></div>
+      </dl>
+    </div>
+    <button type="button" class="open" data-action="next">Open logbook</button>
+  </template>
+
+  <template id="about-tpl">
+    <p>I work on Azure CLI as a software engineer at Centific, a Microsoft vendor.
+      This logbook collects my pull requests that were merged into the Azure organization's public repositories, in the order they were merged.</p>
+    <p>Every entry links to the original pull request on GitHub, so you can check each one against the source.</p>
+  </template>
+
+  <template id="tools-tpl">
+    <h2>Tools</h2>
+    <ul class="tags">
+      <li>Python 3</li>
+      <li>Azure SDK for Python (ARM)</li>
+      <li>Knack CLI framework</li>
+      <li>pytest and test recordings</li>
+      <li>GitHub Actions CI</li>
+    </ul>
+    <h3 class="field-label">Source</h3>
+    <p>All entries come from <a href="https://github.com/search?q=author%3Ahuiii99+org%3AAzure+is%3Apr+is%3Amerged&amp;type=pullrequests" target="_blank" rel="noopener">merged pull requests by huiii99 in the Azure organization</a>.</p>
+    <p class="fine">Personal portfolio. Not an official Microsoft project.</p>
+  </template>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "Azure/azure-cli#99902": {
+    "problem": "Updating a subnet's delegations with `az network vnet subnet update` silently removed its service endpoints. Users only noticed when traffic to Storage started failing.",
+    "change": "The command now reads the existing subnet first and merges the new delegations into it instead of replacing the whole object. I added a recorded scenario test that updates delegations on a subnet with endpoints and checks that they survive."
+  },
+  "Azure/azure-cli#99905": {
+    "problem": "When a subscription existed in another cloud, the CLI reported a generic \"subscription not found\" error, and users had no hint that they were signed in to the wrong cloud.",
+    "change": "The error now names the active cloud and suggests `az cloud set` when the subscription ID matches an account cached for another cloud."
+  },
+  "Azure/azure-cli#99909": {
+    "problem": "Every command loaded all installed extensions to build the command table, which made simple commands slow on machines with many extensions.",
+    "change": "I cached the extension command index on disk and rebuild it only when an extension is added, removed or upgraded. Loading time for `az version` dropped noticeably on a machine with 12 extensions."
+  }
+}
