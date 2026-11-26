@@ -21,7 +21,7 @@ There is one rule: show only facts that can be verified, and never exaggerate.
 
 ## 2. Book structure
 
-The book has a cover, a contents spread, one spread per pull request, and an appendix.
+The book has a cover, a contents spread, an overview spread, one spread per pull request, and a closing spread for the command model updates.
 On desktop it shows two facing pages at a time, with a 3D page-turn animation.
 
 ### 2.1 Cover
@@ -32,36 +32,40 @@ On desktop it shows two facing pages at a time, with a 3D page-turn animation.
 
 ### 2.2 Contents (spread)
 
-* **Left page**: a short introduction and summary numbers (pull requests, modules, repositories, first and latest merge dates, lines changed).
-* **Right page**: all pull requests in merge order, each row showing the entry number, title, module, pull request number, merge date, and page number.
-  Module filters (`All`, `Network`, `Storage`, and so on, generated from the data) sit at the top.
+* **Left page**: a short introduction and summary numbers (merged pull requests, how many have their own entry, command model updates, repositories, first and latest merge dates).
+* **Right page**: all entries in merge order, each row showing the entry number, title, module, pull request number, merge date, and page number, followed by one row for the command model updates.
+  Module filters (`All`, `Network`, `Compute`, and so on, generated from the data) sit at the top.
   Clicking a row turns straight to that entry.
 
-### 2.3 Pull request entries (one spread each)
-
-* **Left page: the problem**
-  * A title block in the style of engineering computation paper: Module, Entry (n of total), Repository, Pull request (links to GitHub), Approved by, and Merged.
-  * The pull request title (without the `[Module]` prefix) and the main file changed.
-  * Background: the problem or need behind the change (hand-written, see `notes.json`).
-* **Right page: the change**
-  * What I changed and why (hand-written, see `notes.json`).
-  * Change size: files changed, whether test recordings are included, `+additions`, `-deletions`, and the net change.
-  * Maintainer approval comments, quoted verbatim when there are any, styled as a reviewer's red-pen mark.
-
-Entries without hand-written notes still show all the factual data.
-Write notes for the 5 to 8 most representative pull requests first.
-
-### 2.4 Appendix
+### 2.3 Overview (spread)
 
 * **Left page**: a bar chart of pull requests per module.
 * **Right page**: tools and technologies (such as `Python`, `Azure SDK`, `Knack`, `pytest` and test recordings), a link to the source search, and the disclaimer.
+
+### 2.4 Pull request entries (one spread each)
+
+* **Left page: the facts**
+  * A title block in the style of engineering computation paper: Module, Entry (n of total), Pull request (links to GitHub), Merged, Approved by, and Released in.
+    Released in comes from the azure-cli release milestone (such as "June 2026"); other milestones such as "Backlog" are not shown.
+  * The pull request title, without the `[Module]` or `{Module}` prefix.
+  * Change size: lines added and removed in source code, tests, and test recordings, with the total and the number of files changed.
+  * Maintainer approval comments, quoted verbatim when there are any, styled as a reviewer's red-pen mark.
+* **Right page: the story**
+  * The pull request description as I wrote it on GitHub, with code, lists, tables and images.
+    For the azure-cli template, only the Description and Test Results sections are shown; the Testing Guide, the checklist, and lines that only link an issue are left out.
+  * Long descriptions scroll within the page, and the bottom edge fades while there is more to read.
+  * A hand-written entry in `notes.json` replaces the description when the original is not clear enough.
+
+Pull requests to `Azure/aaz` are mostly generated command models, so they do not get their own entries.
+They share one spread after the last entry: an explanation on the left and the full list, linking to GitHub, on the right.
 
 ### 2.5 Interaction
 
 * Turn pages with the `←` / `→` keys, the buttons below the book, or by clicking the left or right half of the book.
 * Every entry has its own URL (such as `#azure-cli-12345`, which includes the repository name so pull request numbers from different repositories never clash).
   It can be shared directly, and reloading stays on the same entry.
-  The contents and appendix are at `#contents` and `#appendix`.
+  The contents, overview and command model updates are at `#contents`, `#overview` and `#aaz`.
+* Jumping several pages at once (for example from the contents) turns the current page and the target page together as one thick block, instead of turning every page in between.
 * On narrow screens (under 768px wide) or in portrait orientation, one page is shown at a time.
 * When the system's reduce motion setting (`prefers-reduced-motion`) is on, pages switch instantly without the turn animation.
 
@@ -87,27 +91,33 @@ GitHub REST API ──▶ sync_prs.py ──▶ data/prs.json ─┐
 * **Updates**: newly merged pull requests appear on the page within a week.
   To update right away, run `Sync and deploy` manually from the Actions tab.
   After writing notes, just push: every push also syncs and deploys.
+* **Incremental sync**: each run downloads the `data/prs.json` currently published on Pages and reuses every entry GitHub has not reported as updated since.
+  A normal run only fetches details for new or changed pull requests, which keeps it fast and well within the rate limit as the list grows.
+  After changing the entry format or the parsing rules in `sync_prs.py`, bump its `SYNC_VERSION` so the next run rebuilds every entry.
 
 ### 3.1 `sync_prs.py`
 
 It uses only the Python standard library and reads a token from the `GITHUB_TOKEN` environment variable.
 All the data is public; the token only raises the rate limit.
-Unauthenticated requests are limited to 60 per hour, while the script needs about 1 + 3 requests per pull request.
+Unauthenticated requests are limited to 60 per hour, while a full sync needs 1 search request plus up to 4 requests per pull request.
 
 1. **Fetch every merged pull request** (following pagination to the end):
    ```http
    GET /search/issues?q=author:huiii99+org:Azure+is:pr+is:merged&per_page=100
    ```
 2. **Fetch the details of each pull request**:
-   * `GET /repos/{repo}/pulls/{number}`: `additions`, `deletions`, `changed_files`, `merged_at`.
-   * `GET /repos/{repo}/pulls/{number}/files`: picks the main file (the non-test file with the most changed lines, preferring `.py`) and checks for files under `recordings/`.
+   * `GET /repos/{repo}/pulls/{number}`: title, body, `changed_files`, `merged_at` and the milestone.
+   * `GET /repos/{repo}/pulls/{number}/files`: splits added and removed lines into source code, tests (`test/`, `tests/`, `test_*`, `*_test.py`) and test recordings (`recordings/`).
    * `GET /repos/{repo}/pulls/{number}/reviews`: keeps only reviews whose `state` is `APPROVED` and whose `author_association` is `MEMBER`, `OWNER` or `COLLABORATOR`, skips bots, and keeps one approval per person.
+   * `POST /markdown`: renders the extracted description to sanitized HTML.
+     Embedded images are rewritten from their short-lived signed URLs back to the permanent `github.com/user-attachments` links.
 3. **Detect the module**, using the first rule that matches:
    * The `[Module]` or `{Module}` prefix of the title (the azure-cli title convention).
    * The file path `command_modules/<module>/` (azure-cli) or `src/<extension>/` (azure-cli-extensions).
    * `Core` for changes to `azure-cli-core`.
    * Otherwise, the repository name (such as `azure-sdk-for-python`).
-4. **Sort by `merged_at`** in ascending order and overwrite `data/prs.json`.
+4. **Reuse unchanged entries**: steps 2 and 3 are skipped for pull requests already in `data/prs.json` whose `updatedAt` still matches the search result's `updated_at` and whose `syncVersion` matches the script's `SYNC_VERSION`.
+5. **Sort by `mergedAt`** in ascending order and overwrite `data/prs.json`.
 
 ---
 
@@ -121,16 +131,21 @@ Unauthenticated requests are limited to 60 per hour, while the script needs abou
     "repo": "Azure/azure-cli",
     "number": 12345,
     "title": "[Network] az network ...: ...",
-    "mergedAt": "2025-12-14",
+    "mergedAt": "2025-12-14T08:31:52Z",
     "module": "Network",
-    "mainFile": "src/azure-cli/azure/cli/command_modules/network/custom.py",
+    "milestone": "January 2026 (2026-01-06)",
     "filesChanged": 4,
-    "additions": 142,
-    "deletions": 28,
-    "hasTestRecordings": true,
+    "lines": {
+      "code": { "added": 30, "removed": 1 },
+      "tests": { "added": 132, "removed": 0 },
+      "recordings": { "added": 0, "removed": 0 }
+    },
+    "descriptionHtml": "<p dir=\"auto\">The description, rendered by GitHub.</p>",
     "approvals": [
       { "author": "<maintainer's GitHub handle>", "quote": "<approval comment verbatim, or an empty string>" }
-    ]
+    ],
+    "updatedAt": "2025-12-15T02:10:07Z",
+    "syncVersion": 2
   }
 ]
 ```
@@ -139,7 +154,7 @@ Entry numbers, pull request links and all summary numbers are computed by the pa
 
 ### 4.2 `data/notes.json` (hand-written)
 
-Keyed by `repository#number`. Add only the pull requests you want to describe in detail:
+Optional. Keyed by `repository#number`, and only needed for pull requests whose own description you want to replace:
 
 ```json
 {
@@ -189,10 +204,12 @@ Re-enable it from the Actions tab if that happens.
 
 ```bash
 export GITHUB_TOKEN=$(gh auth token)
-python3 sync_prs.py          # generate data/prs.json
+python3 sync_prs.py          # generate or update data/prs.json
 python3 test_sync_prs.py     # offline checks of the parsing rules, no network
 python3 -m http.server       # preview at http://localhost:8000
 ```
+
+If Python reports `CERTIFICATE_VERIFY_FAILED` (common with the python.org installer on macOS), run `Install Certificates.command` from its Applications folder, or prefix the sync with `SSL_CERT_FILE=/etc/ssl/cert.pem`.
 
 The page loads JSON with `fetch()`, so opening `index.html` straight from disk (`file://`) cannot load the data.
 Preview it through a local server instead.
@@ -202,6 +219,7 @@ Preview it through a local server instead.
 ## 7. Roadmap
 
 - [x] Write `sync_prs.py` to generate `data/prs.json`.
-- [x] Build the flipbook: cover, contents with module filters, entry spreads, appendix, keyboard navigation, shareable URLs, and single-page mode.
-- [ ] Write `data/notes.json` for the 5 to 8 most representative pull requests.
+- [x] Build the flipbook: cover, contents with module filters, overview, entry spreads, keyboard navigation, shareable URLs, and single-page mode.
+- [x] Show each pull request's own description, test results and release on its entry.
+- [ ] Rewrite unclear descriptions in `data/notes.json` where needed.
 - [ ] Push to GitHub, enable Pages (Source: GitHub Actions), and add the link to my resume and LinkedIn.

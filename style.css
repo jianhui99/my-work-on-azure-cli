@@ -270,13 +270,23 @@ h2 code,
   margin-top: 0;
 }
 
-.path code {
-  display: block;
-  padding: 0.45em 0.6em;
-  font-size: 0.8em;
-  overflow-wrap: anywhere;
-  background: var(--paper);
-  border: 1px solid var(--grid-major);
+/* Fades the bottom of a page whose content continues further down. */
+.paper::before {
+  content: "";
+  position: absolute;
+  right: calc(var(--m) + 1px);
+  bottom: calc(var(--m) + 1px);
+  left: calc(var(--m) + 1px);
+  z-index: 1;
+  height: 3em;
+  background: linear-gradient(transparent, var(--paper));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+
+.paper.has-more::before {
+  opacity: 1;
 }
 
 .paper .fine {
@@ -327,45 +337,172 @@ h2 code,
   display: inline-block;
 }
 
-/* Calculation table */
+/* Facts list and calculation table */
 
-.calc {
+.facts {
   display: grid;
   grid-template-columns: 1fr auto;
   max-width: 20em;
   margin: 0 0 1em;
 }
 
-.calc > div {
+.facts > div {
   display: contents;
 }
 
-.calc dt,
-.calc dd {
+.facts dt,
+.facts dd,
+.calc th,
+.calc td {
   padding: 0.22em 0;
   border-bottom: 1px dotted var(--grid-major);
 }
 
-.calc dt {
+.facts dt,
+.calc tbody th {
+  font-weight: 400;
+  text-align: left;
   color: var(--ink-soft);
 }
 
-.calc dd {
+.facts dd,
+.calc td {
   margin: 0;
   text-align: right;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-.calc > div:has(+ .sum) > * {
+.calc {
+  width: 100%;
+  max-width: 22em;
+  border-collapse: collapse;
+}
+
+.calc td {
+  padding-left: 1.5em;
+}
+
+.calc thead th {
+  font-size: max(0.75em, 10.5px);
+  font-weight: 600;
+  font-stretch: 75%;
+  text-align: right;
+  color: var(--print);
+}
+
+.calc tbody tr:last-child > * {
   border-bottom: 0;
 }
 
-.calc .sum > * {
+.calc tfoot > tr > * {
   border-top: 1.5px solid var(--ink);
   border-bottom: 0;
   font-weight: 700;
+  text-align: right;
   color: var(--ink);
+}
+
+.calc tfoot th {
+  text-align: left;
+}
+
+.calc-note {
+  font-size: 0.85em;
+  color: var(--ink-soft);
+}
+
+/* Pull request description, rendered by GitHub */
+
+.description {
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.description > :first-child {
+  margin-top: 0;
+}
+
+.description > :last-child {
+  margin-bottom: 0;
+}
+
+.description :is(p, ul, ol, blockquote, details, pre, .highlight, markdown-accessiblity-table, table) {
+  margin: 0 0 0.8em;
+}
+
+.description :is(ul, ol) {
+  padding-left: 1.3em;
+}
+
+.description li + li {
+  margin-top: 0.2em;
+}
+
+.description :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 0.4em;
+  font-size: 1em;
+  font-weight: 700;
+  font-stretch: 87.5%;
+  line-height: 1.3;
+}
+
+.description pre {
+  padding: 0.5em 0.7em;
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8em;
+  line-height: 1.45;
+  background: rgb(63 107 71 / 0.08);
+  border: 1px solid var(--grid-major);
+}
+
+.description .highlight pre {
+  margin: 0;
+}
+
+.description pre code {
+  padding: 0;
+  font-size: inherit;
+  background: none;
+}
+
+.description markdown-accessiblity-table {
+  display: block;
+  overflow-x: auto;
+}
+
+.description table {
+  border-collapse: collapse;
+  font-size: 0.85em;
+}
+
+.description :is(th, td) {
+  padding: 0.25em 0.5em;
+  text-align: left;
+  vertical-align: top;
+  background: var(--paper);
+  border: 1px solid var(--grid-major);
+}
+
+.description img {
+  max-width: 100%;
+  height: auto;
+}
+
+.description blockquote {
+  padding-left: 0.8em;
+  color: var(--ink-soft);
+  border-left: 2px solid var(--print);
+}
+
+.description hr {
+  border: 0;
+  border-top: 1px solid var(--grid-major);
+}
+
+.description summary {
+  cursor: pointer;
 }
 
 /* Reviewer's mark, in the checker's red */
@@ -554,6 +691,14 @@ h2 code,
   background: rgb(63 107 71 / 0.07);
 }
 
+a.toc-item {
+  text-decoration: none;
+}
+
+a.toc-item:hover .toc-title {
+  text-decoration: underline;
+}
+
 .toc-num,
 .toc-folio {
   font-size: 0.85em;
@@ -680,8 +825,11 @@ h2 code,
 }
 
 #status {
-  min-width: 8.5em;
+  width: 12em;
   margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

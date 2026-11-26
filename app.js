@@ -7,6 +7,11 @@
 
 // Keep in sync with the media queries in style.css.
 const SINGLE_PAGE_QUERY = '(max-width: 767px), (orientation: portrait)';
+// Pull requests to this repository are mostly generated code, so they share one spread.
+const GROUPED_REPO = 'Azure/aaz';
+// azure-cli release milestones look like "June 2026 (2026-06-02)"; others such as "Backlog" are not releases.
+const RELEASE_MILESTONE = /^([A-Z][a-z]+ \d{4}) \(\d{4}-\d{2}-\d{2}\)$/;
+const LINE_KINDS = [['code', 'Source code'], ['tests', 'Tests'], ['recordings', 'Test recordings']];
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -16,7 +21,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => (
 const rich = text => esc(text).replace(/`([^`]+)`/g, '<code>$1</code>');
 const stripModule = title => title.replace(/^\s*[[{][^\]}]+[\]}]\s*/, '');
 const repoName = repo => repo.split('/')[1];
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const prUrl = e => `https://github.com/${esc(e.repo)}/pull/${e.number}`;
+const plural = (n, word, many = `${word}s`) => `${num(n)} ${n === 1 ? word : many}`;
 const num = n => n.toLocaleString('en-US');
 const signed = n => (n > 0 ? '+' : n < 0 ? '-' : '') + num(Math.abs(n));
 
@@ -31,8 +37,8 @@ const html = markup => {
   return template.content.firstElementChild;
 };
 
-const calcTable = rows => `<dl class="calc">${rows.map(([label, value, cls = '']) =>
-  `<div class="${cls}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
+const factsList = rows => `<dl class="facts">${rows.map(([label, value]) =>
+  `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 
 const paper = body => html(`<section class="paper"><div class="sheet">${body}</div></section>`);
 
@@ -42,17 +48,34 @@ async function getJSON(url) {
   return response.json();
 }
 
-function summarize(entries) {
-  const modules = new Map();
-  for (const e of entries) modules.set(e.module, (modules.get(e.module) ?? 0) + 1);
+function normalize(pr, notes) {
   return {
-    count: entries.length,
+    ...pr,
+    // Numbers are interpolated into markup unescaped, so coerce them here.
+    number: Number(pr.number),
+    filesChanged: Number(pr.filesChanged) || 0,
+    lines: Object.fromEntries(LINE_KINDS.map(([kind]) => [kind, {
+      added: Number(pr.lines?.[kind]?.added) || 0,
+      removed: Number(pr.lines?.[kind]?.removed) || 0,
+    }])),
+    approvals: Array.isArray(pr.approvals) ? pr.approvals : [],
+    // Rendered and sanitized by GitHub's Markdown API in sync_prs.py.
+    descriptionHtml: typeof pr.descriptionHtml === 'string' ? pr.descriptionHtml : '',
+    release: RELEASE_MILESTONE.exec(pr.milestone ?? '')?.[1],
+    id: `${repoName(pr.repo)}-${pr.number}`,
+    notes: notes[`${pr.repo}#${pr.number}`] ?? {},
+  };
+}
+
+function summarize(prs) {
+  const modules = new Map();
+  for (const pr of prs) modules.set(pr.module, (modules.get(pr.module) ?? 0) + 1);
+  return {
+    count: prs.length,
     modules: [...modules].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
-    repos: new Set(entries.map(e => e.repo)).size,
-    first: entries[0]?.mergedAt,
-    last: entries.at(-1)?.mergedAt,
-    additions: entries.reduce((sum, e) => sum + e.additions, 0),
-    deletions: entries.reduce((sum, e) => sum + e.deletions, 0),
+    repos: new Set(prs.map(pr => pr.repo)).size,
+    first: prs[0]?.mergedAt,
+    last: prs.at(-1)?.mergedAt,
   };
 }
 
@@ -63,39 +86,42 @@ function coverPage(stats) {
     : fmtMonth(stats.first) === fmtMonth(stats.last) ? fmtMonth(stats.first)
     : `${fmtMonth(stats.first)} to ${fmtMonth(stats.last)}`;
   $('[data-fill="entries"]', page).textContent =
-    `${plural(stats.count, 'merged pull request')} in ${plural(stats.modules.length, 'module')}`;
+    `${plural(stats.count, 'merged pull request')} in ${plural(stats.repos, 'repository', 'repositories')}`;
   $('[data-fill="period"]', page).textContent = period;
   return page;
 }
 
-function aboutPage(stats) {
+function aboutPage(stats, entries, grouped) {
   return paper(`
     <h2>About this logbook</h2>
     ${$('#about-tpl').innerHTML}
     <h3 class="field-label">Summary</h3>
-    ${calcTable([
+    ${factsList([
       ['Merged pull requests', num(stats.count)],
-      ['Modules', num(stats.modules.length)],
+      ['With their own entry', num(entries.length)],
+      ...(grouped.length ? [['Command model updates', num(grouped.length)]] : []),
       ['Repositories', num(stats.repos)],
       ['First merged', stats.first ? fmtDay(stats.first) : '-'],
       ['Latest merged', stats.last ? fmtDay(stats.last) : '-'],
-      ['Lines added', signed(stats.additions)],
-      ['Lines removed', signed(-stats.deletions)],
-      ['Net change', signed(stats.additions - stats.deletions), 'sum'],
     ])}`);
 }
 
-function contentsPage(entries, stats) {
-  if (!entries.length) {
+// Entries start after the cover, contents and overview spreads.
+const FIRST_ENTRY_SPREAD = 3;
+const leftFolio = spread => 2 * spread - 1;
+
+function contentsPage(entries, grouped, groupSpread) {
+  if (!entries.length && !grouped.length) {
     return paper(`<h2>Contents</h2>
       <p class="empty">No merged pull requests yet. Run <code>python3 sync_prs.py</code> to fetch them.</p>`);
   }
-  const chips = [['', entries.length, 'All'], ...stats.modules.map(([m, c]) => [m, c, m])]
+  const modules = summarize(entries).modules;
+  const chips = [['', entries.length, 'All'], ...modules.map(([m, c]) => [m, c, m])]
     .map(([value, count, label]) => `<button type="button" data-module="${esc(value)}" aria-pressed="${value === ''}">
       ${esc(label)}<span>${count}</span></button>`).join('');
   const items = entries.map(e => `
     <li data-module="${esc(e.module)}">
-      <button type="button" class="toc-item" data-goto="${e.index + 1}">
+      <button type="button" class="toc-item" data-goto="${FIRST_ENTRY_SPREAD + e.index - 1}">
         <span class="toc-num">${e.index}</span>
         <span>
           <span class="toc-title">${rich(stripModule(e.title))}</span>
@@ -105,36 +131,31 @@ function contentsPage(entries, stats) {
             <span>${fmtDay(e.mergedAt)}</span>
           </span>
         </span>
-        <span class="toc-folio">${2 * e.index + 1}</span>
+        <span class="toc-folio">${leftFolio(FIRST_ENTRY_SPREAD + e.index - 1)}</span>
       </button>
     </li>`).join('');
+  const groupItem = grouped.length ? `
+    <li data-module="">
+      <button type="button" class="toc-item" data-goto="${groupSpread}">
+        <span class="toc-num"></span>
+        <span>
+          <span class="toc-title">${esc($('#group-tpl').content.querySelector('h2').textContent)}</span>
+          <span class="toc-meta">
+            <span>${esc(GROUPED_REPO)}</span>
+            <span>${plural(grouped.length, 'pull request')}</span>
+          </span>
+        </span>
+        <span class="toc-folio">${leftFolio(groupSpread)}</span>
+      </button>
+    </li>` : '';
   return paper(`
     <h2>Contents</h2>
     <div class="chips" role="group" aria-label="Filter by module">${chips}</div>
-    <ol class="toc">${items}</ol>`);
+    <ol class="toc">${items}${groupItem}</ol>`);
 }
 
 function entryLeftPage(e, total) {
-  const approvers = e.approvals.map(a => a.author);
-  return paper(`
-    <dl class="title-block">
-      <div><dt>Module</dt><dd>${esc(e.module)}</dd></div>
-      <div><dt>Entry</dt><dd>${e.index} of ${total}</dd></div>
-      <div><dt>Repository</dt><dd>${esc(repoName(e.repo))}</dd></div>
-      <div><dt>Pull request</dt><dd>
-        <a href="https://github.com/${esc(e.repo)}/pull/${e.number}" target="_blank" rel="noopener">#${e.number}</a>
-      </dd></div>
-      <div><dt>Approved by</dt><dd>${approvers.length
-        ? approvers.map(name => `<span class="who">${esc(name)}</span>`).join(', ')
-        : '-'}</dd></div>
-      <div><dt>Merged</dt><dd>${fmtDay(e.mergedAt)}</dd></div>
-    </dl>
-    <h2 tabindex="-1">${rich(stripModule(e.title))}</h2>
-    ${e.mainFile ? `<h3 class="field-label">Main file</h3><p class="path"><code>${esc(e.mainFile).replaceAll('/', '/<wbr>')}</code></p>` : ''}
-    ${e.notes.problem ? `<h3 class="field-label">Problem</h3><p>${rich(e.notes.problem)}</p>` : ''}`);
-}
-
-function entryRightPage(e) {
+  const approvers = e.approvals.map(a => `<span class="who">${esc(a.author)}</span>`).join(', ');
   const marks = e.approvals.filter(a => a.quote).map(a => `
     <figure class="mark">
       <span class="tick" aria-hidden="true">&check;</span>
@@ -142,21 +163,78 @@ function entryRightPage(e) {
       <figcaption>${esc(a.author)}, approving review</figcaption>
     </figure>`).join('');
   return paper(`
-    ${e.notes.change ? `<h3 class="field-label">What I changed</h3><p>${rich(e.notes.change)}</p>` : ''}
+    <dl class="title-block">
+      <div><dt>Module</dt><dd>${esc(e.module)}</dd></div>
+      <div><dt>Entry</dt><dd>${e.index} of ${total}</dd></div>
+      <div><dt>Pull request</dt><dd>
+        <a href="${prUrl(e)}" target="_blank" rel="noopener">${esc(repoName(e.repo))} #${e.number}</a>
+      </dd></div>
+      <div><dt>Merged</dt><dd>${fmtDay(e.mergedAt)}</dd></div>
+      <div><dt>Approved by</dt><dd>${approvers || '-'}</dd></div>
+      <div><dt>Released in</dt><dd>${esc(e.release ?? '-')}</dd></div>
+    </dl>
+    <h2 tabindex="-1">${rich(stripModule(e.title))}</h2>
     <h3 class="field-label">Change size</h3>
-    ${calcTable([
-      ['Files changed', num(e.filesChanged)],
-      ['Test recordings', e.hasTestRecordings ? 'Included' : 'None'],
-      ['Lines added', signed(e.additions)],
-      ['Lines removed', signed(-e.deletions)],
-      ['Net change', signed(e.additions - e.deletions), 'sum'],
-    ])}
+    ${changeSizeTable(e)}
     ${marks}`);
 }
 
-function modulesPage(stats) {
-  const max = Math.max(1, ...stats.modules.map(([, c]) => c));
-  const rows = stats.modules.map(([m, c]) => `
+function changeSizeTable(e) {
+  const rows = LINE_KINDS.filter(([kind]) => kind !== 'recordings' || e.lines.recordings.added + e.lines.recordings.removed);
+  const total = key => rows.reduce((sum, [kind]) => sum + e.lines[kind][key], 0);
+  return `
+    <table class="calc">
+      <thead><tr><td></td><th scope="col">Added</th><th scope="col">Removed</th></tr></thead>
+      <tbody>${rows.map(([kind, label]) => `
+        <tr><th scope="row">${label}</th><td>${signed(e.lines[kind].added)}</td><td>${signed(-e.lines[kind].removed)}</td></tr>`).join('')}
+      </tbody>
+      <tfoot><tr><th scope="row">Total</th><td>${signed(total('added'))}</td><td>${signed(-total('removed'))}</td></tr></tfoot>
+    </table>
+    <p class="calc-note">${plural(e.filesChanged, 'file')} changed</p>`;
+}
+
+function entryRightPage(e) {
+  if (e.notes.problem || e.notes.change) {
+    return paper(`
+      ${e.notes.problem ? `<h3 class="field-label">Problem</h3><p>${rich(e.notes.problem)}</p>` : ''}
+      ${e.notes.change ? `<h3 class="field-label">What I changed</h3><p>${rich(e.notes.change)}</p>` : ''}`);
+  }
+  if (!e.descriptionHtml) {
+    return paper(`<p class="empty">This pull request has no written description.
+      <a href="${prUrl(e)}/files" target="_blank" rel="noopener">See the changes on GitHub</a>.</p>`);
+  }
+  return paper(`<h3 class="field-label">Description</h3><div class="description">${e.descriptionHtml}</div>`);
+}
+
+function groupPages(grouped) {
+  const stats = summarize(grouped);
+  const items = grouped.map((pr, i) => `
+    <li>
+      <a class="toc-item" href="${prUrl(pr)}" target="_blank" rel="noopener">
+        <span class="toc-num">${i + 1}</span>
+        <span>
+          <span class="toc-title">${rich(stripModule(pr.title))}</span>
+          <span class="toc-meta"><span>#${pr.number}</span><span>${fmtDay(pr.mergedAt)}</span></span>
+        </span>
+        <span></span>
+      </a>
+    </li>`).join('');
+  return [
+    paper(`
+      ${$('#group-tpl').innerHTML}
+      ${factsList([
+        ['Pull requests', num(stats.count)],
+        ['First merged', fmtDay(stats.first)],
+        ['Latest merged', fmtDay(stats.last)],
+      ])}`),
+    paper(`<h2>All updates</h2><ol class="toc">${items}</ol>`),
+  ];
+}
+
+function modulesPage(prs) {
+  const { modules } = summarize(prs);
+  const max = Math.max(1, ...modules.map(([, c]) => c));
+  const rows = modules.map(([m, c]) => `
     <li>
       <span class="bar-label">${esc(m)}</span>
       <span class="bar-track"><span class="bar" style="width: ${(c / max) * 100}%"></span></span>
@@ -167,30 +245,26 @@ function modulesPage(stats) {
 }
 
 function build(prs, notes) {
-  const entries = [...prs]
-    .sort((a, b) => a.mergedAt.localeCompare(b.mergedAt))
-    .map((pr, i) => ({
-      ...pr,
-      // Numbers are interpolated into markup unescaped, so coerce them here.
-      number: Number(pr.number),
-      filesChanged: Number(pr.filesChanged) || 0,
-      additions: Number(pr.additions) || 0,
-      deletions: Number(pr.deletions) || 0,
-      approvals: Array.isArray(pr.approvals) ? pr.approvals : [],
-      index: i + 1,
-      id: `${repoName(pr.repo)}-${pr.number}`,
-      notes: notes[`${pr.repo}#${pr.number}`] ?? {},
-    }));
-  const stats = summarize(entries);
+  const all = prs.map(pr => normalize(pr, notes)).sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
+  const grouped = all.filter(pr => pr.repo === GROUPED_REPO);
+  const entries = all.filter(pr => pr.repo !== GROUPED_REPO).map((e, i) => ({ ...e, index: i + 1 }));
+  const stats = summarize(all);
+  const groupTitle = $('#group-tpl').content.querySelector('h2').textContent;
+  const groupSpread = FIRST_ENTRY_SPREAD + entries.length;
 
-  const pages = [
-    coverPage(stats),
-    aboutPage(stats),
-    contentsPage(entries, stats),
-    ...entries.flatMap(e => [entryLeftPage(e, entries.length), entryRightPage(e)]),
-    modulesPage(stats),
-    paper($('#tools-tpl').innerHTML),
+  const spreads = [
+    { id: '', status: 'Cover', pages: [coverPage(stats)] },
+    { id: 'contents', status: 'Contents', pages: [aboutPage(stats, entries, grouped), contentsPage(entries, grouped, groupSpread)] },
+    { id: 'overview', status: 'Overview', pages: [modulesPage(all), paper($('#tools-tpl').innerHTML)] },
+    ...entries.map(e => ({
+      id: e.id,
+      status: `Entry ${e.index} of ${entries.length}`,
+      pages: [entryLeftPage(e, entries.length), entryRightPage(e)],
+    })),
+    ...(grouped.length ? [{ id: repoName(GROUPED_REPO), status: groupTitle, pages: groupPages(grouped) }] : []),
   ];
+
+  const pages = spreads.flatMap(spread => spread.pages);
   pages.forEach((page, j) => {
     if (j === 0) return;
     page.classList.add(j % 2 ? 'verso' : 'recto');
@@ -209,30 +283,26 @@ function build(prs, notes) {
   pages.at(-1).classList.add('base');
   book.append(pages.at(-1), ...leaves);
 
-  return { entries, pages, leaves, book };
+  return { spreads, pages, leaves, book };
 }
 
-function start({ entries, pages, leaves, book }) {
+function start({ spreads, pages, leaves, book }) {
   const stage = $('#stage');
   const status = $('#status');
   const prevButton = $('#prev');
   const nextButton = $('#next');
   const singlePage = matchMedia(SINGLE_PAGE_QUERY);
-  const last = (pages.length - 1) / 2;
+  const last = spreads.length - 1;
 
   let spread = 0;
   // In single-page mode, which half of the spread is in view.
   let side = 'R';
+  // During a long jump, the only leaves kept rendered (see goTo); otherwise null.
+  let turning = null;
+  let settleTimer;
+  const flipMs = parseFloat(getComputedStyle(book).getPropertyValue('--flip'));
 
-  const hashFor = s => (s === 0 ? '' : s === 1 ? 'contents' : s === last ? 'appendix' : entries[s - 2].id);
-  const spreadFor = hash => {
-    const id = decodeURIComponent(hash.replace(/^#/, ''));
-    if (id === 'contents') return 1;
-    if (id === 'appendix') return last;
-    const i = entries.findIndex(e => e.id === id);
-    return i < 0 ? 0 : i + 2;
-  };
-  const statusFor = s => (s === 0 ? 'Cover' : s === 1 ? 'Contents' : s === last ? 'Appendix' : `Entry ${s - 1} of ${entries.length}`);
+  const spreadFor = hash => Math.max(0, spreads.findIndex(s => s.id === decodeURIComponent(hash.replace(/^#/, ''))));
 
   function visiblePages() {
     if (spread === 0) return [0];
@@ -240,11 +310,18 @@ function start({ entries, pages, leaves, book }) {
     return [2 * spread - 1, 2 * spread];
   }
 
+  // Fades the bottom edge of a page whose content continues below the fold.
+  const markOverflow = sheet => sheet.parentElement.classList.toggle('has-more',
+    sheet.scrollTop + sheet.clientHeight < sheet.scrollHeight - 4);
+
   function render() {
     leaves.forEach((leaf, k) => {
       const flipped = k < spread;
       leaf.classList.toggle('is-flipped', flipped);
       leaf.style.zIndex = flipped ? k + 1 : leaves.length - k + 1;
+      // Every leaf is a pair of full-page 3D layers; keeping them all composited exhausts GPU memory
+      // and garbles the picture. Only the leaves a turn can reveal, plus a margin for quick turns, stay rendered.
+      leaf.hidden = turning ? !turning.has(k) : k < spread - 3 || k > spread + 2;
     });
 
     const shift = singlePage.matches
@@ -255,23 +332,45 @@ function start({ entries, pages, leaves, book }) {
 
     const visible = new Set(visiblePages());
     pages.forEach((page, j) => { page.inert = !visible.has(j); });
+    visible.forEach(j => { const sheet = $('.sheet', pages[j]); if (sheet) markOverflow(sheet); });
 
-    status.textContent = statusFor(spread);
+    status.textContent = spreads[spread].status;
     prevButton.disabled = spread === 0;
     nextButton.disabled = spread === last && (!singlePage.matches || side === 'R');
 
-    const hash = hashFor(spread);
+    const hash = spreads[spread].id;
     history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
   }
 
-  function goTo(target, focusHeading = false) {
-    spread = Math.max(0, Math.min(last, target));
+  function turnTo(target, focusHeading) {
+    spread = target;
     side = spread === 0 ? 'R' : 'L';
     render();
     if (focusHeading) $('h2', pages[2 * spread - 1])?.focus({ preventScroll: true });
   }
 
+  function goTo(target, focusHeading = false) {
+    target = Math.max(0, Math.min(last, target));
+    if (Math.abs(target - spread) <= 1) {
+      turning = null;
+      return turnTo(target, focusHeading);
+    }
+    // A long jump would turn every leaf in between. Instead, only the leaf carrying the current page
+    // and the one carrying the target page turn, together like a thick block, over the pages they
+    // left behind and the ones they reveal; the leaves in between move while hidden.
+    // Those four leaves are rendered for two frames first, so the turn does not wait on painting them.
+    const from = spread;
+    turning = new Set([from - 1, from, target - 1, target]);
+    render();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      turnTo(target, focusHeading);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { turning = null; render(); }, flipMs);
+    }));
+  }
+
   function next() {
+    turning = null;
     if (singlePage.matches && spread > 0 && side === 'L') side = 'R';
     else if (spread < last) { spread++; side = 'L'; }
     else return;
@@ -279,6 +378,7 @@ function start({ entries, pages, leaves, book }) {
   }
 
   function prev() {
+    turning = null;
     if (singlePage.matches && spread > 0 && side === 'R') side = 'L';
     else if (spread > 0) { spread--; side = 'R'; }
     else return;
@@ -289,7 +389,7 @@ function start({ entries, pages, leaves, book }) {
     stage.querySelectorAll('.chips button').forEach(chip => {
       chip.setAttribute('aria-pressed', String(chip.dataset.module === module));
     });
-    stage.querySelectorAll('.toc li').forEach(item => {
+    stage.querySelectorAll('.toc li[data-module]').forEach(item => {
       item.hidden = Boolean(module) && item.dataset.module !== module;
     });
   }
@@ -301,11 +401,15 @@ function start({ entries, pages, leaves, book }) {
     const chip = target.closest('.chips button');
     if (chip) return filterModule(chip.dataset.module);
     if (target.closest('[data-action="next"]')) return next();
-    if (target.closest('a, button, .toc') || getSelection().toString()) return;
+    if (target.closest('a, button, summary, input, .toc') || getSelection().toString()) return;
     const { left, width } = stage.getBoundingClientRect();
     if (spread === 0 || event.clientX > left + width / 2) next();
     else prev();
   });
+
+  stage.addEventListener('scroll', event => {
+    if (event.target.classList?.contains('sheet')) markOverflow(event.target);
+  }, true);
 
   document.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -317,9 +421,12 @@ function start({ entries, pages, leaves, book }) {
   nextButton.addEventListener('click', next);
   $('#contents').addEventListener('click', () => goTo(1));
   singlePage.addEventListener('change', render);
+  window.addEventListener('resize', render);
   window.addEventListener('hashchange', () => goTo(spreadFor(location.hash)));
 
-  goTo(spreadFor(location.hash));
+  spread = spreadFor(location.hash);
+  side = spread === 0 ? 'R' : 'L';
+  render();
   // Let the initial position paint without animation, then enable page turns.
   requestAnimationFrame(() => requestAnimationFrame(() => book.classList.remove('no-anim')));
 }

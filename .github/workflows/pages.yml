@@ -25,6 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 test_sync_prs.py
+      - name: Reuse the published data as a cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url) &&
+            curl -fsSL "${url%/}/data/prs.json" -o data/prs.json ||
+            { rm -f data/prs.json; echo "No published data found, fetching everything."; }
       - run: python3 sync_prs.py
         env:
           # The built-in token is enough: every pull request read here is public.
